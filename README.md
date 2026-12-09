@@ -81,14 +81,18 @@ text instead.
 ## Other examples
 
 * [zenrows-example](zenrows-example/) applies the same extraction and checks to company careers
-  pages, and scores whether someone living in Nigeria could apply.
+  pages, and scores whether someone living in Nigeria could apply. On a hand-verified 50-posting
+  evaluation ([evaluation report](zenrows-example/evaluation_report.md)), it scored 47 of 50 (94%)
+  on remote type and 46 of 48 (96%) on Nigeria eligibility, compared to 30 of 48 (62%) for
+  keyword filtering on location labels.
 * [ops-example](ops-example/) turns made-up operations emails (payroll changes, 401(k) census data,
   shipment updates) into checked records, with a review list for anything that doesn't add up.
 
 ## Limits
 
-* The checks prove a quote exists in the text, not that the model understood it correctly. I did
-  not hand-label postings, so there is no accuracy score. The numbers describe the market, and are
-  best read as good estimates.
+* The checks prove a quote exists in the text, not that the model understood it correctly. For the
+  8,595 Kaggle freelance postings, I did not hand-label them, so there is no accuracy score on
+  that dataset (the 50-posting careers-page evaluation in `zenrows-example/` is hand-verified).
+  The freelance-market numbers are best read as good estimates.
 * Only exact duplicates are removed. Postings with templated openings stay in.
 * Project types and experience levels are the model's judgment from the text.

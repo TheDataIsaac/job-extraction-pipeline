@@ -4,9 +4,8 @@
 addresses are invented, and the `.example` domains don't exist. No real client or company data
 is used.
 
-The idea comes from Christie Lites' public job posting, which describes shipment updates,
-asset tracking and KPI reporting across branches:
-https://jobs.workable.com/view/iiMmL8msnzkPpyVkz7D4ju
+The scenario is modelled on a public operations job posting describing shipment updates,
+asset tracking and KPI reporting across branches (the original Workable listing is now closed).
 
 Nothing here comes from Christie Lites, and they have not seen or approved it.
 
