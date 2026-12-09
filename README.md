@@ -1,10 +1,17 @@
 # job-extraction-pipeline
 
 Turns messy freelance job postings into clean, structured data with an LLM, then checks the
-model's answers against the original text. I ran it on about 8,600 data-related postings from the
+model's answers against the original text. I ran it on 8,595 data-related postings from the
 Freelancer job postings dataset from Kaggle (not included here).
 
-See [reports/summary.md](reports/summary.md) for what it found.
+It includes bounded async extraction with exponential-backoff retries (`tenacity`), SHA-256
+input/model/prompt/schema fingerprinting for resumable incremental runs, an OpenAI Batch API
+half-price mode, deterministic quote and number verification (`verify.py`), a FastAPI
+`POST /extract` endpoint (`api.py`) and embedding search Q&A (`ask.py`).
+
+See [reports/summary.md](reports/summary.md) for what it found, and
+[zenrows-example/evaluation_report.md](zenrows-example/evaluation_report.md) for the 50-posting
+live careers-page evaluation.
 
 ## How it works
 
@@ -70,6 +77,12 @@ On 40 postings, a batch used the same tokens as a normal run for half the cost (
 against $0.0119) and finished in 3.5 minutes instead of 12 seconds. Its answers differed from
 the saved run about as much as a fresh normal run does, since the model isn't fully repeatable
 either way.
+
+### Cost and runtime
+
+- **40-posting comparison (`gpt-5.6-luna`):** $0.0119 standard ($0.00030 per posting, 12 seconds at 10 concurrent requests) vs $0.0059 via Batch API ($0.00015 per posting, 3.5 minutes) using the same token count.
+- **Full 8,595-posting Kaggle run:** roughly 7.9 million total tokens (920 mean, 881 median tokens per posting) in about 40 minutes, with 97.1% passing every check in `verify.py`. Per-posting latency and total dollar cost for that earlier run were not logged separately.
+- **50-posting careers-page evaluation (`zenrows-example`):** accuracy and quote-check results are in `zenrows-example/evaluation_report.md`; per-posting cost and latency were not recorded for that run.
 
 ## Asking questions (RAG)
 
