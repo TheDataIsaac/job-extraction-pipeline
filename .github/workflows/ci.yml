@@ -1,6 +1,7 @@
 name: CI
 
-# Checks code style and runs the offline verifier tests on every push and pull request.
+# Checks code style and runs the offline verifier tests (main pipeline and ops example) on every
+# push and pull request.
 on:
   push:
     branches: [main]
@@ -26,4 +27,7 @@ jobs:
         run: uv run ruff format --check src tests ops-example zenrows-example
 
       - name: Run tests
-        run: uv run pytest
+        run: uv run pytest tests
+
+      - name: Run ops example tests
+        run: uv run pytest ops-example/tests
