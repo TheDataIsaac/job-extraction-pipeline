@@ -38,8 +38,12 @@ raw CSV --prepare--> postings.jsonl --extract--> extractions.jsonl --analyze--> 
 2. **Null is allowed.** Most postings never state a budget or deadline. Letting the model say
    "not mentioned" stops it making a value up.
 3. **Quotes as proof.** Facts that are easy to invent must come with a quote copied from the
-   posting. `verify.py` checks that the quote is really there. 97.1% of postings passed every
-   check, and the failures are listed in the report.
+   posting. `verify.py` checks that the quote is really there, and that a budget or timeline
+   agrees with the numbers in its quote: 30 days backed by "within 7 days" fails. 97.1% of
+   postings passed every check in the original run, and the failures are listed in the report.
+   Re-checking those saved results with the timeline check, added later, gives 96.9%: it
+   flags 23 more postings, mostly where the model turned "more than 2 weeks" or "4-6 weeks"
+   into a number the posting never wrote.
 
 ## Run it
 
@@ -81,7 +85,7 @@ either way.
 ### Cost and runtime
 
 - **40-posting comparison (`gpt-5.6-luna`):** $0.0119 standard ($0.00030 per posting, 12 seconds at 10 concurrent requests) vs $0.0059 via Batch API ($0.00015 per posting, 3.5 minutes) using the same token count.
-- **Full 8,595-posting Kaggle run:** roughly 7.9 million total tokens (920 mean, 881 median tokens per posting) in about 40 minutes, with 97.1% passing every check in `verify.py`. Per-posting latency and total dollar cost for that earlier run were not logged separately.
+- **Full 8,595-posting Kaggle run:** roughly 7.9 million total tokens (920 mean, 881 median tokens per posting) in about 40 minutes, with 97.1% passing every check in `verify.py` (96.9% when the saved results are re-checked with the later timeline check). Per-posting latency and total dollar cost for that earlier run were not logged separately.
 - **50-posting careers-page evaluation (`zenrows-example`):** accuracy and quote-check results are in `zenrows-example/evaluation_report.md`; per-posting cost and latency were not recorded for that run.
 
 ## Asking questions (RAG)
@@ -108,4 +112,7 @@ text instead.
   that dataset (the 50-posting careers-page evaluation in `zenrows-example/` is hand-verified).
   The freelance-market numbers are best read as good estimates.
 * Only exact duplicates are removed. Postings with templated openings stay in.
-* Project types and experience levels are the model's judgment from the text.
+* Project types and experience levels are the model's judgment from the text. An experience
+  level only needs a quote that is in the posting, not one that states the level.
+* A timeline quote with no number of days, weeks or months in it ("by Friday", "ASAP") can't be
+  checked, so it passes.
