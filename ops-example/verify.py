@@ -73,8 +73,11 @@ def date_in_quote(value: str, quote: str) -> bool:
         return False
     if named_months and month not in named_months:
         return False
-    if not named_months and NUMERIC_DATE.search(text) and month not in days_or_months:
-        return False
+    if not named_months and NUMERIC_DATE.search(text):
+        if month not in days_or_months:
+            return False
+        if month == day and days_or_months.count(month) < 2:
+            return False
     # Last, a day number in the quote must include the value's day ("12-16 Jan" allows 12).
     return not days_or_months or day in days_or_months
 

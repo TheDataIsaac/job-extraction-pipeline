@@ -44,6 +44,8 @@ def test_date_checks_day_month_and_year_separately():
 def test_slash_and_iso_dates_in_quotes():
     assert date_in_quote("2026-03-02", "hired 03/02/2026")  # US style
     assert not date_in_quote("2026-02-01", "hired 03/02/2026")
+    assert not date_in_quote("2026-03-03", "hired 03/01/2026")  # 3 appears once, not twice
+    assert date_in_quote("2026-03-03", "hired 03/03/2026")
     assert date_in_quote("2026-11-18", "shipped: 2026-11-18")
     assert not date_in_quote("2026-11-17", "shipped: 2026-11-18")
 
