@@ -80,3 +80,45 @@ def test_unclaimed_optional_fields_require_no_evidence():
     posting = "Need help building a Python automation script."
     extraction = make_extraction()
     assert check(extraction, posting) == []
+
+
+def test_timeline_must_match_the_duration_in_its_quote():
+    posting = "Clean our sales data within 7 days."
+    # The quote is real, but it says 7 days, not 30.
+    wrong = make_extraction(
+        timeline_days=30,
+        evidence=[Evidence(field="timeline_days", quote="within 7 days")],
+    )
+    right = make_extraction(
+        timeline_days=7,
+        evidence=[Evidence(field="timeline_days", quote="within 7 days")],
+    )
+
+    assert check(wrong, posting) == ["timeline_days does not match the time in its quote"]
+    assert check(right, posting) == []
+
+
+def test_timeline_accepts_words_ranges_and_other_units():
+    cases = [
+        ("Deliver in two weeks.", "in two weeks", 14),
+        ("Final delivery: within 30 days.", "within 30 days", 30),
+        ("The timeline is 1-2 weeks.", "1-2 weeks", 14),
+        ("Due in 36-48 hours.", "36-48 hours", 2),
+        ("A 1-year contract.", "1-year contract", 365),
+        ("Duration: 12 months.", "12 months", 365),
+        ("It should take a week or two.", "a week or two", 14),
+    ]
+    for posting, quote, days in cases:
+        extraction = make_extraction(
+            timeline_days=days, evidence=[Evidence(field="timeline_days", quote=quote)]
+        )
+        assert check(extraction, posting) == [], quote
+
+
+def test_timeline_quote_without_a_duration_is_not_checked():
+    # "by Friday" can't be turned into days without knowing today's date, so it passes.
+    posting = "Need this finished by Friday."
+    extraction = make_extraction(
+        timeline_days=3, evidence=[Evidence(field="timeline_days", quote="finished by Friday")]
+    )
+    assert check(extraction, posting) == []
