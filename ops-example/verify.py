@@ -39,6 +39,46 @@ def number_in_quote(value: float, quote: str) -> bool:
     return any(float(number) == float(value) for number in numbers)
 
 
+MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3, "april": 4,
+    "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7, "august": 8, "aug": 8,
+    "september": 9, "sept": 9, "sep": 9, "october": 10, "oct": 10, "november": 11, "nov": 11,
+    "december": 12, "dec": 12,
+}  # fmt: skip
+MONTH_NAME = re.compile(r"\b(" + "|".join(MONTHS) + r")\b")
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # how dates are saved: 2026-03-01
+NUMERIC_DATE = re.compile(r"\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}")  # 03/01/2026, 2026-03-01
+TIME_OF_DAY = re.compile(r"\d{1,2}(:\d{2})?\s*(am|pm)\b|\d{1,2}:\d{2}")  # 2pm, 10:30
+
+
+def is_date(value) -> bool:
+    return isinstance(value, str) and ISO_DATE.fullmatch(value) is not None
+
+
+def date_in_quote(value: str, quote: str) -> bool:
+    """True if every part of the date that the quote writes down agrees with the value.
+
+    "from 1 March 2026" backs 2026-03-01 but not 2026-02-01. A slash date like 03/01/2026 is
+    accepted either way round (US or day first), since the sample sets which one it is. A quote
+    with no day, month or year in it ("today", "Delivery Monday") can't be checked, so it passes.
+    """
+    year, month, day = (int(part) for part in value.split("-"))
+    text = TIME_OF_DAY.sub(" ", quote.lower())  # "by 2pm" is a time, not the 2nd
+    numbers = [int(number) for number in re.findall(r"\d+", text)]
+    years = [n for n in numbers if n >= 1000]
+    days_or_months = [n for n in numbers if 1 <= n <= 31]
+    named_months = [MONTHS[name] for name in MONTH_NAME.findall(text)]
+
+    if years and year not in years:
+        return False
+    if named_months and month not in named_months:
+        return False
+    if not named_months and NUMERIC_DATE.search(text) and month not in days_or_months:
+        return False
+    # Last, a day number in the quote must include the value's day ("12-16 Jan" allows 12).
+    return not days_or_months or day in days_or_months
+
+
 def check_quotes(record: dict, document_text: str) -> list[str]:
     """Every value that has a matching *_quote field must be backed by that quote."""
     text = normalise(document_text)
@@ -57,6 +97,8 @@ def check_quotes(record: dict, document_text: str) -> list[str]:
         elif isinstance(record[field], (int, float)) and not number_in_quote(record[field], quote):
             # Catches figures written in words or misread by a scanner: a person confirms them.
             problems.append(f"{field} is not written in digits in its quote")
+        elif is_date(record[field]) and not date_in_quote(record[field], quote):
+            problems.append(f"{field} does not match the date in its quote")
     return problems
 
 

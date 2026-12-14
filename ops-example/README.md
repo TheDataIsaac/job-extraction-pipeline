@@ -40,10 +40,12 @@ every reason listed.
    spacing, line breaks and curly versus straight quote marks are ignored.
 2. **Numbers appear in digits in their quote.** If the model says 2500 but the quote says
    "two thousand five hundred", or a scan says "1,7l6.00", a person confirms it.
-3. **Business rules.** A few plain checks per sample, in `schema.py`: an amount with no
+3. **Dates agree with their quote.** Any day, month or year the quote writes down must match
+   the date: 2026-02-01 backed by "from 1 March 2026" goes to review.
+4. **Business rules.** A few plain checks per sample, in `schema.py`: an amount with no
    currency, a termination date before the hire date, a delayed shipment with no reason, and
    so on.
-4. **The model didn't ask for a person.** The model sets `needs_human` with a reason when it
+5. **The model didn't ask for a person.** The model sets `needs_human` with a reason when it
    sees two possible values, a missing attachment or numbers that disagree.
 
 ## Run it
@@ -80,8 +82,11 @@ Each sample's `output/` folder holds the results of a real run:
   sits in that row and column.
 - In a thread with a correction, the quote could come from the old, replaced text ("1 Feb"
   instead of the later "1 March") and still pass.
-- Dates, currency codes and choices like `bonus` are the model's reading of the quote. Only
-  numbers are compared with their quote.
+- Currency codes and choices like `bonus` are the model's reading of the quote. Numbers and
+  dates are compared with their quote, names and codes are not.
+- A date quote with no day, month or year in it ("today", "Delivery Monday") can't be checked,
+  and a slash date like 03/01/2026 passes read either way round. Each sample's instructions say
+  which way its documents write dates.
 - The model's `needs_human` flag depends on the model noticing a problem. In the rehire email
   it didn't, and only the termination-before-hire rule caught it.
 - 36 invented documents, written to include the messy cases, are a demo, not a measure of
