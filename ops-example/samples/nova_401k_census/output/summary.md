@@ -23,6 +23,7 @@ A record can have more than one reason.
 | termination date before hire date | 2 |
 | hours_worked_ytd is not written in digits in its quote | 1 |
 | gross_compensation_ytd is not written in digits in its quote | 1 |
+| hire_date does not match the date in its quote | 1 |
 | deferral_percent is not written in digits in its quote | 1 |
 | no gross compensation | 1 |
 
