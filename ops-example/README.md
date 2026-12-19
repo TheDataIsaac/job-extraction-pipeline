@@ -28,7 +28,7 @@ documents/ --extract.py--> extractions.jsonl --verify.py--> checked.jsonl --repo
 | `verify.py` | Checks every record against its own document. No second model call. |
 | `report.py` | Writes the passed records, the review list and a summary. |
 | `run.py` | Runs all three for one sample. |
-| `samples/<name>/schema.py` | That sample's form (a Pydantic model), extra instructions for the model, and its business rules. |
+| `samples/<name>/schema.py` | That sample's form (a Pydantic model), extra instructions for the model, the field that tells records apart, and its business rules. |
 
 ## The checks
 
@@ -42,11 +42,20 @@ every reason listed.
    "two thousand five hundred", or a scan says "1,7l6.00", a person confirms it.
 3. **Dates agree with their quote.** Any day, month or year the quote writes down must match
    the date: 2026-02-01 backed by "from 1 March 2026" goes to review.
-4. **Business rules.** A few plain checks per sample, in `schema.py`: an amount with no
+4. **The quote comes from the right record.** When a document holds several records, each one
+   can quote only the opening lines and its own lines, which run from its job number or employee
+   name until the next one. So job 48203 can't pass with the piece count of job 48199. Fields
+   that are true for the whole document, such as the branch, can be quoted from anywhere. If one
+   record's lines can't be found, every record in that document goes to review.
+5. **Business rules.** A few plain checks per sample, in `schema.py`: an amount with no
    currency, a termination date before the hire date, a delayed shipment with no reason, and
    so on.
-5. **The model didn't ask for a person.** The model sets `needs_human` with a reason when it
+6. **The model didn't ask for a person.** The model sets `needs_human` with a reason when it
    sees two possible values, a missing attachment or numbers that disagree.
+
+The tests for check 4 take the seven sample documents with several records and give each record
+another record's value and quote, one field at a time. The other checks catch 8 of those 108
+swaps. With check 4, all 108 go to review, and no correct record does.
 
 ## Run it
 
@@ -78,12 +87,18 @@ Each sample's `output/` folder holds the results of a real run:
 
 - The quote check proves the text is in the document, not that the model read it correctly.
   A quote of "1 March" backs a date of 2027-03-01, but the code can't tell if the year is right.
-- A short quote from a table cell, like "8", shows the number is in the document, not that it
-  sits in that row and column.
+- A short quote from a table cell, like "8", shows the number is in that person's row, not that
+  it sits in the right column.
+- Check 4 needs every record. If the model returns only one job from a two-job document, that job
+  can still carry the other one's values. The opening lines count for every record, so a wrong
+  value quoted from there passes too.
+- Check 4 sends some correct records to review. Two changes for the same person in one document
+  can't be told apart, and a closing note like "both ship Monday" counts only for the last record.
 - In a thread with a correction, the quote could come from the old, replaced text ("1 Feb"
   instead of the later "1 March") and still pass.
 - Currency codes and choices like `bonus` are the model's reading of the quote. Numbers and
-  dates are compared with their quote, names and codes are not.
+  dates are compared with their quote. Codes are not, and names only when a document holds
+  several records.
 - A date quote with no day, month or year in it ("today", "Delivery Monday") can't be checked,
   and a slash date like 03/01/2026 passes read either way round. Each sample's instructions say
   which way its documents write dates.

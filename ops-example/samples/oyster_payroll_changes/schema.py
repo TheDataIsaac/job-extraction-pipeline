@@ -53,6 +53,11 @@ class Extraction(BaseModel):
     records: list[Record]
 
 
+# Used when one document holds several records. NAME_FIELD tells them apart. SHARED_FIELDS are true
+# for the whole document, so their quote can come from anywhere in it, such as the signature.
+NAME_FIELD = "employee_name"
+SHARED_FIELDS = {"client_company"}
+
 INSTRUCTIONS = """This sample: emails from client companies to an employer-of-record payroll team.
 - One record per payroll change per employee. An email about two employees gives two records.
 - An email with no payroll change for a named employee (an invitation, a question, an

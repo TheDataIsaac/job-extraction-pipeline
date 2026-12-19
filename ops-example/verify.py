@@ -1,8 +1,9 @@
 """Check every record against its own document with plain string matching (no model call).
 
-A record passes only if every value it claims has a quote that really is in the document, the
-sample's business rules find nothing wrong, and the model did not ask for a person. Anything else
-goes to review with the reason written down.
+A record passes only if every value it claims has a quote that really is in the document, the quote
+comes from that record's own lines when there are several records, the sample's business rules find
+nothing wrong, and the model did not ask for a person. Anything else goes to review with the reason
+written down.
 
 Run it as `python verify.py oyster_payroll_changes`, after extract.py.
 """
@@ -105,6 +106,68 @@ def check_quotes(record: dict, document_text: str) -> list[str]:
     return problems
 
 
+def own_text(position: int, names: list[str], document_text: str) -> str | None:
+    """The part of the document one record may quote: the opening lines plus its own lines.
+
+    names holds each record's name quote, such as "Job 48199". A record's lines start where its
+    name appears and run until another record is named. Returns None if any record has no lines of
+    its own, since they could be mixed into the lines of the record above.
+    """
+    owner = None  # no record has been named yet
+    found = set()
+    opening, own = [], []
+    for line in document_text.splitlines():
+        named = [i for i, name in enumerate(names) if quote_in_text(name, normalise(line))]
+        if len(named) > 1:
+            # This line could be about either record, and so could the lines under it, so they back
+            # nobody. Above the first record it's an introduction, so the opening lines carry on.
+            owner = None if owner is None else "unclear"
+            continue
+        if named:
+            owner = named[0]
+            found.add(owner)
+        if owner is None:
+            opening.append(line)
+        elif owner == position:
+            own.append(line)
+    if len(found) < len(names):
+        return None
+    return normalise("\n".join(opening + own))
+
+
+def name_in_quote(name: str, quote: str) -> bool:
+    """True if every word of the name is in its quote. "Renee Hall" matches "HALL, RENEE"."""
+    words = set(re.findall(r"\w+", name.lower()))
+    return bool(words) and words <= set(re.findall(r"\w+", quote.lower()))
+
+
+def check_right_record(position: int, records: list[dict], document_text: str, schema):
+    """In a document with several records, find values that were taken from a different record.
+
+    check_quotes only asks if a quote is somewhere in the document, so job 48203 could carry the
+    piece count and quote of job 48199. Here each quote must come from the record's own lines.
+    """
+    if len(records) < 2:
+        return []
+    name, quote = schema.NAME_FIELD, schema.NAME_FIELD + "_quote"
+    if not all(name_in_quote(record[name] or "", record[quote] or "") for record in records):
+        return [f"can't separate the records: an {name} is missing or not in its quote"]
+    own = own_text(position, [record[quote] for record in records], document_text)
+    if own is None:
+        return ["can't separate the records: one has no lines of its own"]
+
+    whole = normalise(document_text)
+    problems = []
+    for key, value_quote in records[position].items():
+        field = key.removesuffix("_quote")
+        if not key.endswith("_quote") or field in schema.SHARED_FIELDS or not value_quote:
+            continue
+        # A quote that is nowhere in the document is already reported by check_quotes.
+        if quote_in_text(value_quote, whole) and not quote_in_text(value_quote, own):
+            problems.append(f"quote for {field} is outside this record's lines")
+    return problems
+
+
 def check_record(record: dict, document_text: str, schema) -> list[str]:
     """Return every reason this record needs a person. An empty list means it passed."""
     problems = check_quotes(record, document_text)
@@ -122,10 +185,11 @@ def run(sample: str) -> None:
     with (folder / "output" / "checked.jsonl").open("w", encoding="utf-8") as out:
         for row in rows:
             text = documents[row["document"]]
-            checked = [
-                {"data": record, "problems": check_record(record, text, schema)}
-                for record in row["records"]
-            ]
+            checked = []
+            for position, record in enumerate(row["records"]):
+                problems = check_right_record(position, row["records"], text, schema)
+                problems += check_record(record, text, schema)
+                checked.append({"data": record, "problems": problems})
             row = {"document": row["document"], "tokens": row["tokens"], "records": checked}
             out.write(json.dumps(row, ensure_ascii=False) + "\n")
     print(f"{sample}: checked {len(rows)} documents")

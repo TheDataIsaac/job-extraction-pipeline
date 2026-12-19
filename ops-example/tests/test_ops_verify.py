@@ -1,6 +1,15 @@
 """Offline tests for the ops example's checks. No model is called."""
 
-from verify import check_quotes, check_record, date_in_quote, number_in_quote, quote_in_text
+import pytest
+from extract import load_sample, read_documents, read_jsonl
+from verify import (
+    check_quotes,
+    check_record,
+    check_right_record,
+    date_in_quote,
+    number_in_quote,
+    quote_in_text,
+)
 
 EMAIL = (
     "Hi team, Ana Ferreira's salary goes up to EUR 4,500 a month from 1 March 2026. "
@@ -87,3 +96,108 @@ class NoRules:
 def test_check_record_adds_the_model_flag():
     record = payroll_record(needs_human=True)
     assert check_record(record, EMAIL, NoRules) == ["flagged by the model"]
+
+
+# Documents that hold several records. "Out today" and the signature are true for both jobs.
+TWO_JOBS = """Out today, Thu 19 Nov:
+
+Job 48201 - 12 cases - our truck
+Job 48205 - 57 cases - Ridgeway Freight -
+   delivery Mon 23 Nov
+
+Toronto branch"""
+
+
+SHIPMENTS, _ = load_sample("christie_lites_shipments")
+BAD_NAME = "can't separate the records: an order_number is missing or not in its quote"
+NO_LINES = "can't separate the records: one has no lines of its own"
+
+
+def job(number: str, count: int) -> dict:
+    return {
+        "order_number": number,
+        "order_number_quote": f"Job {number}",
+        "branch": "Toronto",
+        "branch_quote": "Toronto branch",
+        "ship_date": "2026-11-19",
+        "ship_date_quote": "Out today, Thu 19 Nov",
+        "item_count": count,
+        "item_count_quote": f"{count} cases",
+    }
+
+
+def check_job(position: int, jobs: list[dict], document_text: str = TWO_JOBS) -> list[str]:
+    return check_right_record(position, jobs, document_text, SHIPMENTS)
+
+
+def test_opening_lines_own_lines_and_shared_fields_pass():
+    jobs = [job("48201", 12), job("48205", 57)]
+    assert check_job(0, jobs) == []
+    assert check_job(1, jobs) == []
+
+
+def test_value_and_quote_from_another_record_are_flagged():
+    # 57 cases is a real quote, but it belongs to job 48205.
+    jobs = [job("48201", 57), job("48205", 57)]
+    assert check_quotes(jobs[0], TWO_JOBS) == []
+    assert check_job(0, jobs) == ["quote for item_count is outside this record's lines"]
+    assert check_job(1, jobs) == []
+
+
+def test_swapped_job_numbers_send_the_document_to_review():
+    jobs = [job("48201", 57), job("48205", 12)]
+    jobs[0]["order_number_quote"], jobs[1]["order_number_quote"] = "Job 48205", "Job 48201"
+    assert check_job(0, jobs) == [BAD_NAME]
+    assert check_job(1, jobs) == [BAD_NAME]
+
+
+def test_record_with_no_name_sends_the_document_to_review():
+    jobs = [job("48201", 12), {**job("48205", 57), "order_number": None}]
+    assert check_job(0, jobs) == [BAD_NAME]
+
+
+def test_record_that_cannot_be_found_sends_the_document_to_review():
+    # Without this, job 48201 would take over the lines of job 48205 and pass with its count.
+    jobs = [job("48201", 57), {**job("48205", 57), "order_number_quote": "Job no. 48205"}]
+    assert check_job(0, jobs) == [NO_LINES]
+
+
+def test_records_that_share_a_line_go_to_review():
+    text = "Job 48201 has 12 cases and Job 48205 has 57 cases."
+    jobs = [job("48201", 12), job("48205", 57)]
+    assert check_job(0, jobs, text) == [NO_LINES]
+
+
+def test_lines_after_a_shared_line_belong_to_no_record():
+    text = TWO_JOBS + "\n\nUpdate for Job 48201 and Job 48205:\n90 cases"
+    jobs = [job("48201", 12), job("48205", 90)]
+    assert check_job(1, jobs, text) == ["quote for item_count is outside this record's lines"]
+
+
+def test_single_record_can_quote_the_whole_document():
+    assert check_job(0, [job("48201", 57)]) == []
+
+
+@pytest.mark.parametrize(
+    "sample", ["christie_lites_shipments", "nova_401k_census", "oyster_payroll_changes"]
+)
+def test_every_swap_between_saved_records_is_flagged(sample):
+    """Give each saved record another record's value and quote, one field at a time."""
+    schema, folder = load_sample(sample)
+    documents = read_documents(folder)
+    swaps = 0
+    for row in read_jsonl(folder / "output" / "extractions.jsonl"):
+        records, text = row["records"], documents[row["document"]]
+        for position, record in enumerate(records):
+            assert check_right_record(position, records, text, schema) == []
+            for other in records:
+                for quote in [key for key in record if key.endswith("_quote")]:
+                    field = quote.removesuffix("_quote")
+                    same = other[quote] is None or other[quote] == record[quote]
+                    if same or field in schema.SHARED_FIELDS:
+                        continue
+                    wrong = {**record, field: other[field], quote: other[quote]}
+                    mixed = [*records[:position], wrong, *records[position + 1 :]]
+                    assert check_right_record(position, mixed, text, schema) != []
+                    swaps += 1
+    assert swaps > 0
