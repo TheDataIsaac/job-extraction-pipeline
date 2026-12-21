@@ -98,10 +98,11 @@ text instead.
 ## Other examples
 
 * [zenrows-example](zenrows-example/) applies the same extraction and checks to company careers
-  pages, and scores whether someone living in Nigeria could apply. On a hand-verified 50-posting
-  evaluation ([evaluation report](zenrows-example/evaluation_report.md)), it scored 47 of 50 (94%)
-  on remote type and 46 of 48 (96%) on Nigeria eligibility, compared to 30 of 48 (62%) for
-  keyword filtering on location labels.
+  pages, and scores whether someone living in Nigeria could apply. On 50 postings with
+  labels I reviewed ([evaluation report](zenrows-example/evaluation_report.md)), it scored 47 of 50
+  (94%) on remote type and 46 of 48 (96%) on Nigeria eligibility. On the location labels alone, a
+  list of place words also gets 46 of 48 and searching for "remote" or "worldwide" gets 30 of 48
+  (62%). Answering "no" every time gets 38 of 48 (79%).
 * [ops-example](ops-example/) turns made-up operations emails (payroll changes, 401(k) census data,
   shipment updates) into checked records, with a review list for anything that doesn't add up.
 
@@ -109,7 +110,7 @@ text instead.
 
 * The checks prove a quote exists in the text, not that the model understood it correctly. For the
   8,595 Kaggle freelance postings, I did not hand-label them, so there is no accuracy score on
-  that dataset (the 50-posting careers-page evaluation in `zenrows-example/` is hand-verified).
+  that dataset (the 50-posting careers-page evaluation in `zenrows-example/` has labels I reviewed).
   The freelance-market numbers are best read as good estimates.
 * Only exact duplicates are removed. Postings with templated openings stay in.
 * Project types and experience levels are the model's judgment from the text. An experience
