@@ -58,6 +58,13 @@ def names_word(text: str, word: str) -> bool:
     return re.search(rf"(?<![a-z0-9]){re.escape(word)}(?![a-z0-9])", text) is not None
 
 
+def numbers_in(text: str) -> set[float]:
+    """Every number written in digits. "1,500" is 1500, but "50,60" stays two numbers: a comma
+    counts as a thousands separator only when exactly three digits follow it."""
+    text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    return {float(n) for n in re.findall(r"\d+(?:\.\d+)?", text)}
+
+
 def days_in_quote(quote: str) -> set[int]:
     """Every day count the quote's durations could mean. Empty if it states no duration.
 
@@ -105,12 +112,14 @@ def check(extraction: JobExtraction, posting_text: str) -> list[str]:
         if name and not any(names_word(text, n) for n in [name, *TOOL_ALIASES.get(name, [])]):
             problems.append(f"tool {name!r} is not named in the posting")
 
-    # The budget has to appear in the text, digits included. Each number must match whole,
-    # with no digit right before or after it, so "15" does not match inside "150".
-    if extraction.stated_budget:
-        digits = re.findall(r"\d+", extraction.stated_budget)
-        if digits and not all(re.search(rf"(?<!\d){d}(?!\d)", text) for d in digits):
-            problems.append("stated_budget numbers are not in the posting")
+    # Every number in the budget must be written in the budget's own quote, not just somewhere
+    # in the posting: "$500" backed by "Budget is flexible" fails even if the posting says
+    # "500 rows". "$1500" and "$1,500" are the same number.
+    budget_quotes = [e.quote for e in evidence if e.field == "stated_budget"]
+    if extraction.stated_budget and budget_quotes:
+        in_quotes = set().union(*(numbers_in(q) for q in budget_quotes))
+        if not numbers_in(extraction.stated_budget) <= in_quotes:
+            problems.append("stated_budget numbers are not in its quote")
 
     # The timeline has to agree with a duration written in its quote: 30 days can't be backed
     # by "within 7 days". A quote with no duration ("ASAP", "by Friday") can't be checked.

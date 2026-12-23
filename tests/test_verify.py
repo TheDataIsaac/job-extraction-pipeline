@@ -73,7 +73,7 @@ def test_budget_digits_must_match_whole_numbers():
     )
 
     problems = check(bad_budget, posting)
-    assert problems == ["stated_budget numbers are not in the posting"]
+    assert problems == ["stated_budget numbers are not in its quote"]
 
 
 def test_unclaimed_optional_fields_require_no_evidence():
@@ -137,3 +137,37 @@ def test_tool_must_match_a_whole_word():
         "tool 'r' is not named in the posting",
         "tool 'sql' is not named in the posting",
     ]
+
+
+def test_budget_must_be_in_its_quote_not_elsewhere_in_the_posting():
+    posting = "Budget is flexible. Clean 500 rows of sales data."
+    extraction = make_extraction(
+        stated_budget="$500",
+        evidence=[Evidence(field="stated_budget", quote="Budget is flexible")],
+    )
+    assert check(extraction, posting) == ["stated_budget numbers are not in its quote"]
+
+
+def test_budget_with_thousands_separator_matches_whole_number():
+    right = make_extraction(
+        stated_budget="$1500",
+        evidence=[Evidence(field="stated_budget", quote="Budget: $1,500")],
+    )
+    assert check(right, "Budget: $1,500 for the dashboard.") == []
+
+    # "1" and "500" are both in the posting, but $1,500 is not.
+    split = make_extraction(
+        stated_budget="$1,500",
+        evidence=[Evidence(field="stated_budget", quote="1 dashboard, 500 rows")],
+    )
+    assert check(split, "Need 1 dashboard, 500 rows.") == [
+        "stated_budget numbers are not in its quote"
+    ]
+
+
+def test_comma_between_two_small_numbers_is_not_a_thousands_separator():
+    extraction = make_extraction(
+        stated_budget="$50/hr",
+        evidence=[Evidence(field="stated_budget", quote="$50,60/hr depending on skill")],
+    )
+    assert check(extraction, "Pay is $50,60/hr depending on skill.") == []

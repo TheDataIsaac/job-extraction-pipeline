@@ -14,7 +14,7 @@ It was run on eight postings from Canonical and PostHog on 16 November 2026 (`ur
 | `fetch_pages.py` | Fetches each posting in `urls.txt` as markdown and cuts it down to the posting. |
 | `schema.py` | The form the model fills in. `remote_scope` has five fixed answers. |
 | `extract.py` | Sends each posting to the model and saves the records. |
-| `verify.py` | Checks every quote and pay number against the posting. No second model call. |
+| `verify.py` | Checks every quote against the posting, and that each pay number is in the pay's own quote. No second model call. The 49 of 50 in `evaluation_report.md` was measured before the pay check looked at the quote. |
 | `report.py` | Prints the records and runs the Nigeria filter. |
 
 ## Run it
