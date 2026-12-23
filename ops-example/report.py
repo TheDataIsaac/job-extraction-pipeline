@@ -13,6 +13,20 @@ from pathlib import Path
 
 from extract import load_sample, read_documents, read_jsonl
 
+# A cell starting with one of these is run as a formula by Excel and Google Sheets.
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def safe_cell(value):
+    """Make text from a document safe to open in Excel: '=HYPERLINK(...)' stays plain text.
+
+    The text comes from whoever sent the document, so a leading ' stops it running as a
+    formula. Real numbers, such as -250, are left alone.
+    """
+    if isinstance(value, str) and value.startswith(FORMULA_START):
+        return "'" + value
+    return value
+
 
 def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
     # utf-8-sig adds a marker that tells Excel the file is UTF-8, so names like Wiśniewska and
@@ -20,7 +34,7 @@ def write_csv(path: Path, rows: list[dict], columns: list[str]) -> None:
     with path.open("w", newline="", encoding="utf-8-sig") as file:
         writer = csv.DictWriter(file, fieldnames=columns)
         writer.writeheader()
-        writer.writerows(rows)
+        writer.writerows({key: safe_cell(value) for key, value in row.items()} for row in rows)
 
 
 def write_summary(path: Path, sample: str, counts: dict, reasons: Counter, empty: list[str]):
