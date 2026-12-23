@@ -1,4 +1,4 @@
-"""Offline tests for extraction quote and budget verification."""
+"""Offline tests for extraction quote, tool and budget verification."""
 
 from job_extraction.schema import Evidence, ExperienceLevel, JobExtraction, ProjectType, RedFlag
 from job_extraction.verify import check
@@ -8,7 +8,7 @@ def make_extraction(**overrides) -> JobExtraction:
     data = {
         "project_type": ProjectType.DATA_ANALYSIS,
         "deliverables": ["clean CSV"],
-        "tools": ["python"],
+        "tools": [],
         "experience_level": ExperienceLevel.NOT_STATED,
         "timeline_days": None,
         "is_urgent": False,
@@ -122,3 +122,18 @@ def test_timeline_quote_without_a_duration_is_not_checked():
         timeline_days=3, evidence=[Evidence(field="timeline_days", quote="finished by Friday")]
     )
     assert check(extraction, posting) == []
+
+
+def test_tools_must_be_named_in_the_posting():
+    posting = "Need a Python and Postgres analyst to build a dashboard in JS."
+    extraction = make_extraction(tools=["python", "postgresql", "javascript", "salesforce"])
+    assert check(extraction, posting) == ["tool 'salesforce' is not named in the posting"]
+
+
+def test_tool_must_match_a_whole_word():
+    # "r" is inside "report" and "sql" is inside "mysql", but neither tool is named.
+    extraction = make_extraction(tools=["r", "sql"])
+    assert check(extraction, "Write a report from our mysql tables.") == [
+        "tool 'r' is not named in the posting",
+        "tool 'sql' is not named in the posting",
+    ]
