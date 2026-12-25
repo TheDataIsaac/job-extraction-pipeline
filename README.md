@@ -9,7 +9,11 @@ input/model/prompt/schema fingerprinting for resumable incremental runs, an Open
 half-price mode, deterministic quote and number verification (`verify.py`), a FastAPI
 `POST /extract` endpoint (`api.py`) and embedding search Q&A (`ask.py`).
 
-See [reports/summary.md](reports/summary.md) for what it found, and
+The 8,595-posting run was done before fingerprinting was added in November 2026, so none of its saved
+records has a fingerprint. That run could only skip postings by ID.
+
+See [reports/summary.md](reports/summary.md) for what it found (its 97.1% pass rate uses the checks
+from that run, and today's checks give 93.6% on the same results), and
 [zenrows-example/evaluation_report.md](zenrows-example/evaluation_report.md) for the 50-posting
 live careers-page evaluation.
 
@@ -66,6 +70,16 @@ uv run jobs ask "What do clients want when they ask for a Power BI dashboard?"
 `notebooks/try_it.ipynb` walks through all of it step by step. It shows real postings, so clear its outputs before sharing it.
 
 A full run is about 8 million tokens and takes about 40 minutes.
+
+## Tests
+
+The tests run offline and need no API key.
+
+```bash
+uv run pytest tests               # the main pipeline
+uv run pytest ops-example/tests   # the ops example
+bash scripts/check.sh             # lint, formatting and both test suites, the same checks as CI
+```
 
 ## Half price with the Batch API
 
