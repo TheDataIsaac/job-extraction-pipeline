@@ -53,7 +53,8 @@ class JobExtraction(BaseModel):
         description="Only what the posting says. Use not_stated if it does not say."
     )
     timeline_days: int | None = Field(
-        description="Deadline or duration converted to days. Null if the posting gives none."
+        ge=0,
+        description="Deadline or duration converted to days. Null if the posting gives none.",
     )
     is_urgent: bool = Field(description="True only if the text asks for fast delivery.")
     is_ongoing: bool = Field(description="True for long-term or repeat work, false for one-off.")

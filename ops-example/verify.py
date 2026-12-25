@@ -34,10 +34,22 @@ def quote_in_text(quote: str, text: str) -> bool:
     return re.search(pattern, text) is not None
 
 
+GROUPED_NUMBER = re.compile(r"(?<!\d)(?:\d{1,3}(?:,\d{3})+|\d{1,2}(?:,\d{2})*,\d{3})(?!\d)")
+
+
 def number_in_quote(value: float, quote: str) -> bool:
-    """True if the number is written in digits inside its quote. '4,500' counts as 4500."""
-    numbers = re.findall(r"\d+(?:\.\d+)?", quote.replace(",", ""))
-    return any(float(number) == float(value) for number in numbers)
+    """True if the number is written in digits inside its quote.
+
+    '4,500', glued currency codes like 'USD4,500', and Indian lakh format '1,85,000' match their
+    numeric values; '50,60' stays two numbers; and signed figures like '-250' or '-$250' keep
+    their sign while hyphenated codes like 'INV-250' or 'USD-4,500' stay positive.
+    """
+    cleaned = GROUPED_NUMBER.sub(
+        lambda m: m.group(0).replace(",", ""), quote.replace("\u2212", "-")
+    )
+    matches = re.findall(r"(?:(?<![A-Za-z0-9])(-)[\$€£¥₹]?)?(\d+(?:\.\d+)?|(?<!\w)\.\d+)", cleaned)
+    numbers = [float(f"{sign}{digits}") for sign, digits in matches]
+    return any(number == float(value) for number in numbers)
 
 
 MONTHS = {
@@ -46,9 +58,23 @@ MONTHS = {
     "september": 9, "sept": 9, "sep": 9, "october": 10, "oct": 10, "november": 11, "nov": 11,
     "december": 12, "dec": 12,
 }  # fmt: skip
-MONTH_NAME = re.compile(r"\b(" + "|".join(MONTHS) + r")\b")
+_MONTH_PATTERN = "|".join(MONTHS)
+MONTH_NAME = re.compile(rf"\b({_MONTH_PATTERN})\b")
 ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")  # how dates are saved: 2026-03-01
-NUMERIC_DATE = re.compile(r"\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}")  # 03/01/2026, 2026-03-01
+YEAR_FIRST_DATE = re.compile(r"(?<!\d)(\d{4})([/.-])(\d{1,2})\2(\d{1,2})(?!\d)")
+NUMERIC_DATE_TOKEN = re.compile(r"(?<!\d)(\d{1,2})([/.-])(\d{1,2})\2(\d{2}|\d{4})(?!\d)")
+SHORT_NUMERIC_DATE = re.compile(r"(?<!\d)(\d{1,2})/(\d{1,2})(?![/\d])")
+GARBLED_SLASH_DATE = re.compile(r"\b(?=[0-9a-z/]*\d)[0-9a-z]{1,4}/[0-9a-z]{1,2}/[0-9a-z]{2,4}\b")
+DAY_MONTH_TOKEN = re.compile(
+    rf"(?<!\w)(\d{{1,2}})(?:st|nd|rd|th)?(?:\s*[-–]\s*(\d{{1,2}})(?:st|nd|rd|th)?)?"
+    rf"(?:[\s/.-]+|\s+of\s+|(?=[a-z]))({_MONTH_PATTERN})(?![a-z])"
+    rf"(?:(?:[,\s/.-]+|(?=\d))(\d{{4}})(?!\d))?"
+)
+MONTH_DAY_TOKEN = re.compile(
+    rf"(?<![a-z])({_MONTH_PATTERN})(?:[.\s/-]+|(?=\d))(\d{{1,2}})(?:st|nd|rd|th)?"
+    rf"(?:\s*[-–]\s*(\d{{1,2}})(?:st|nd|rd|th)?)?(?!\d)"
+    rf"(?:(?:[,\s/.-]+|(?=\d))(\d{{4}})(?!\d))?"
+)
 TIME_OF_DAY = re.compile(r"\d{1,2}(:\d{2})?\s*(am|pm)\b|\d{1,2}:\d{2}")  # 2pm, 10:30
 
 
@@ -56,15 +82,71 @@ def is_date(value) -> bool:
     return isinstance(value, str) and ISO_DATE.fullmatch(value) is not None
 
 
-def date_in_quote(value: str, quote: str) -> bool:
-    """True if every part of the date that the quote writes down agrees with the value.
+def _year_matches(expected_year: int, raw_year: str | None) -> bool:
+    if raw_year is None:
+        return True
+    parsed = int(raw_year)
+    return expected_year % 100 == parsed if len(raw_year) == 2 else expected_year == parsed
 
-    "from 1 March 2026" backs 2026-03-01 but not 2026-02-01. A slash date like 03/01/2026 is
-    accepted either way round (US or day first), since the sample sets which one it is. A quote
-    with no day, month or year in it ("today", "Delivery Monday") can't be checked, so it passes.
+
+def date_in_quote(value: str, quote: str) -> bool:
+    """True if at least one date written in the quote agrees with the value.
+
+    "from 1 March 2026" backs 2026-03-01 but not 2026-02-01, and unrelated numbers elsewhere in
+    the quote ("Job 12 ships on 1 March 2026") do not count as days. A slash date like 03/01/2026
+    is accepted either way round (US or day first), since the sample sets which one it is. When no
+    explicit date pattern appears, falls back to checking any standalone year, month or day number
+    in the quote ("FY 2026", "Thursday the 19th"); quotes with none ("today", "by 2pm") pass.
     """
     year, month, day = (int(part) for part in value.split("-"))
     text = TIME_OF_DAY.sub(" ", quote.lower())  # "by 2pm" is a time, not the 2nd
+
+    # Parse structured date tokens: each candidate records whether it agrees with (year, month, day).
+    matches: list[bool] = []
+
+    for m in YEAR_FIRST_DATE.finditer(text):
+        y, mo, d = int(m.group(1)), int(m.group(3)), int(m.group(4))
+        matches.append((y, mo, d) == (year, month, day))
+    rest = YEAR_FIRST_DATE.sub(" ", text)
+
+    for m in NUMERIC_DATE_TOKEN.finditer(rest):
+        first, second, raw_y = int(m.group(1)), int(m.group(3)), m.group(4)
+        matches.append(
+            _year_matches(year, raw_y) and (month, day) in {(first, second), (second, first)}
+        )
+    rest = NUMERIC_DATE_TOKEN.sub(" ", rest)
+
+    for m in SHORT_NUMERIC_DATE.finditer(rest):
+        first, second = int(m.group(1)), int(m.group(2))
+        if 1 <= first <= 31 and 1 <= second <= 31:
+            matches.append((month, day) in {(first, second), (second, first)})
+
+    for m in DAY_MONTH_TOKEN.finditer(rest):
+        days = {int(m.group(1))}
+        if m.group(2):
+            days.add(int(m.group(2)))
+        matches.append(
+            _year_matches(year, m.group(4)) and MONTHS[m.group(3)] == month and day in days
+        )
+    rest_after_day_month = DAY_MONTH_TOKEN.sub(" ", rest)
+
+    for m in MONTH_DAY_TOKEN.finditer(rest_after_day_month):
+        days = {int(m.group(2))}
+        if m.group(3):
+            days.add(int(m.group(3)))
+        matches.append(
+            _year_matches(year, m.group(4)) and MONTHS[m.group(1)] == month and day in days
+        )
+
+    if matches:
+        return any(matches)
+
+    # A garbled scanned date such as "11/0l/2025" or "O8/22/2O16" needs human review.
+    if GARBLED_SLASH_DATE.search(text):
+        return False
+
+    # Fallback when no explicit date token matched: check any standalone year, month or day number
+    # ("FY 2026", "in March", "Thursday the 19th"). Quotes with none ("today", "by 2pm") pass.
     numbers = [int(number) for number in re.findall(r"\d+", text)]
     years = [n for n in numbers if n >= 1000]
     days_or_months = [n for n in numbers if 1 <= n <= 31]
@@ -74,12 +156,6 @@ def date_in_quote(value: str, quote: str) -> bool:
         return False
     if named_months and month not in named_months:
         return False
-    if not named_months and NUMERIC_DATE.search(text):
-        if month not in days_or_months:
-            return False
-        if month == day and days_or_months.count(month) < 2:
-            return False
-    # Last, a day number in the quote must include the value's day ("12-16 Jan" allows 12).
     return not days_or_months or day in days_or_months
 
 
@@ -98,7 +174,11 @@ def check_quotes(record: dict, document_text: str) -> list[str]:
             problems.append(f"no quote for {field}")
         elif not quote_in_text(quote, text):
             problems.append(f"quote for {field} is not in the document")
-        elif isinstance(record[field], (int, float)) and not number_in_quote(record[field], quote):
+        elif (
+            isinstance(record[field], (int, float))
+            and not isinstance(record[field], bool)
+            and not number_in_quote(record[field], quote)
+        ):
             # Catches figures written in words or misread by a scanner: a person confirms them.
             problems.append(f"{field} is not written in digits in its quote")
         elif is_date(record[field]) and not date_in_quote(record[field], quote):

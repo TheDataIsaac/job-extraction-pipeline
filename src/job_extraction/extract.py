@@ -63,6 +63,7 @@ class Extractor:
         retry=retry_if_exception_type(RETRYABLE),
         wait=wait_exponential(min=2, max=30),
         stop=stop_after_attempt(5),
+        reraise=True,
     )
     async def extract(self, title: str, description: str) -> tuple[JobExtraction, int]:
         """Extract one posting. Returns the data and the number of tokens used."""
@@ -75,7 +76,8 @@ class Extractor:
             )
         if response.output_parsed is None:
             raise EmptyReply
-        return response.output_parsed, response.usage.total_tokens
+        tokens = response.usage.total_tokens if response.usage is not None else 0
+        return response.output_parsed, tokens
 
 
 def fingerprint(model: str, posting: dict) -> str:
@@ -95,24 +97,39 @@ def to_record(posting: dict, fingerprint: str, data: JobExtraction, tokens: int)
     }
 
 
-def drop_stale(out_file: Path, fingerprints: dict[str, str]) -> set[str]:
-    """Move saved results whose input has changed into a side file, so they can be redone.
-    Returns the IDs that are still good."""
+def _partition_saved(out_file: Path, fingerprints: dict[str, str]) -> tuple[list[dict], list[dict]]:
+    """Split saved records into (still up to date, stale) without modifying out_file."""
     if not out_file.exists():
-        return set()
+        return [], []
 
     kept = []
     stale = []
-    for line in out_file.open(encoding="utf-8"):
-        record = json.loads(line)
-        saved = record.get("fingerprint")
-        current = fingerprints.get(record["id"])
-        # Results saved before fingerprints existed have nothing to compare, so they stay.
-        # So do postings outside this run (see --limit).
-        if saved is None or current is None or saved == current:
-            kept.append(record)
-        else:
-            stale.append(record)
+    with out_file.open(encoding="utf-8") as file:
+        for line in file:
+            if not line.strip():
+                continue
+            record = json.loads(line)
+            saved = record.get("fingerprint")
+            current = fingerprints.get(record["id"])
+            # Results saved before fingerprints existed have nothing to compare, so they stay.
+            # So do postings outside this run (see --limit).
+            if saved is None or current is None or saved == current:
+                kept.append(record)
+            else:
+                stale.append(record)
+    return kept, stale
+
+
+def fresh_ids(out_file: Path, fingerprints: dict[str, str]) -> set[str]:
+    """IDs in out_file that are still up to date, without touching out_file."""
+    kept, _ = _partition_saved(out_file, fingerprints)
+    return {record["id"] for record in kept}
+
+
+def drop_stale(out_file: Path, fingerprints: dict[str, str]) -> set[str]:
+    """Move saved results whose input has changed into a side file, so they can be redone.
+    Returns the IDs that are still good."""
+    kept, stale = _partition_saved(out_file, fingerprints)
 
     if stale:
         print(f"{len(stale)} saved results are out of date and will be redone")
@@ -136,7 +153,8 @@ async def run_batch(postings_file: Path, out_file: Path, limit: int | None) -> N
     text, the model, the prompt or the schema has changed since it was saved. Results saved
     before fingerprints were added can't be compared, so they are kept as they are."""
     extractor = Extractor(Settings())
-    postings = [json.loads(line) for line in postings_file.open(encoding="utf-8")]
+    with postings_file.open(encoding="utf-8") as file:
+        postings = [json.loads(line) for line in file if line.strip()]
     if limit:
         postings = postings[:limit]
 

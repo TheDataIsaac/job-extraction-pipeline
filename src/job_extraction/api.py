@@ -1,14 +1,24 @@
 """A small web API: send a posting, get structured data back."""
 
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel, Field
+from functools import lru_cache
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, HTTPException
+from openai import OpenAIError
+from pydantic import BaseModel, Field, ValidationError
+from tenacity import RetryError
 
 from job_extraction.extract import EmptyReply, Extractor, Settings
 from job_extraction.schema import JobExtraction
 from job_extraction.verify import check
 
 app = FastAPI(title="Job extraction API")
-extractor = Extractor(Settings())
+
+
+@lru_cache(maxsize=1)
+def get_extractor() -> Extractor:
+    """Build the Extractor on first request so importing this module needs no API key."""
+    return Extractor(Settings())
 
 
 class PostingIn(BaseModel):
@@ -22,9 +32,16 @@ class ExtractionOut(BaseModel):
 
 
 @app.post("/extract", response_model=ExtractionOut)
-async def extract(posting: PostingIn) -> ExtractionOut:
+async def extract(
+    posting: PostingIn,
+    extractor: Annotated[Extractor, Depends(get_extractor)],
+) -> ExtractionOut:
     try:
         data, _ = await extractor.extract(posting.title, posting.description)
-    except EmptyReply:
-        raise HTTPException(status_code=502, detail="The model gave no usable answer.")
+    except EmptyReply as exc:
+        raise HTTPException(status_code=502, detail="The model gave no usable answer.") from exc
+    except (OpenAIError, RetryError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=502, detail="The upstream extraction service failed."
+        ) from exc
     return ExtractionOut(data=data, problems=check(data, posting.title + " " + posting.description))

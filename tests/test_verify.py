@@ -1,7 +1,10 @@
 """Offline tests for extraction quote, tool and budget verification."""
 
+import pytest
+from pydantic import ValidationError
+
 from job_extraction.schema import Evidence, ExperienceLevel, JobExtraction, ProjectType, RedFlag
-from job_extraction.verify import check
+from job_extraction.verify import check, days_in_quote, names_word, numbers_in
 
 
 def make_extraction(**overrides) -> JobExtraction:
@@ -171,3 +174,107 @@ def test_comma_between_two_small_numbers_is_not_a_thousands_separator():
         evidence=[Evidence(field="stated_budget", quote="$50,60/hr depending on skill")],
     )
     assert check(extraction, "Pay is $50,60/hr depending on skill.") == []
+
+
+def test_short_or_partial_word_quotes_are_rejected():
+    posting = "Need an expert developer on Monday. Budget is $4,500."
+    one_char = make_extraction(
+        experience_level=ExperienceLevel.EXPERT,
+        evidence=[Evidence(field="experience_level", quote="a")],
+    )
+    assert check(one_char, posting) == ["quote for experience_level is too short"]
+
+    partial_number = make_extraction(
+        stated_budget="$500",
+        evidence=[Evidence(field="stated_budget", quote="500")],
+    )
+    assert check(partial_number, posting) == ["quote for stated_budget is not in the posting"]
+
+    partial_word = make_extraction(
+        timeline_days=1,
+        evidence=[Evidence(field="timeline_days", quote="day")],
+    )
+    assert check(partial_word, posting) == ["quote for timeline_days is not in the posting"]
+
+
+def test_curly_quotes_match_straight_quotes():
+    posting = "We’re looking for an “expert” Python analyst."
+    extraction = make_extraction(
+        experience_level=ExperienceLevel.EXPERT,
+        evidence=[Evidence(field="experience_level", quote='We\'re looking for an "expert"')],
+    )
+    assert check(extraction, posting) == []
+
+
+def test_non_numeric_budget_is_rejected_and_leading_decimals_parse_correctly():
+    posting = "Budget is negotiable for the right candidate."
+    extraction = make_extraction(
+        stated_budget="negotiable",
+        evidence=[Evidence(field="stated_budget", quote="Budget is negotiable")],
+    )
+    assert check(extraction, posting) == ["stated_budget must include a number"]
+
+    assert numbers_in("$.50 per row") == {0.5}
+    decimal_budget = make_extraction(
+        stated_budget="$0.50",
+        evidence=[Evidence(field="stated_budget", quote="$.50 per row")],
+    )
+    assert check(decimal_budget, "Pay is $.50 per row.") == []
+
+
+def test_rate_phrases_do_not_count_as_project_durations():
+    assert days_in_quote("Work 5 days a week for 3 months") == {90, 91, 92}
+    assert days_in_quote("20-30 hours per week for 2 weeks") == {14}
+    assert days_in_quote("5 days a week") == set()
+
+    posting = "Work 5 days a week for 3 months on our analytics stack."
+    wrong = make_extraction(
+        timeline_days=5,
+        evidence=[Evidence(field="timeline_days", quote="Work 5 days a week for 3 months")],
+    )
+    right = make_extraction(
+        timeline_days=90,
+        evidence=[Evidence(field="timeline_days", quote="Work 5 days a week for 3 months")],
+    )
+    assert check(wrong, posting) == ["timeline_days does not match the time in its quote"]
+    assert check(right, posting) == []
+
+    rate_only = make_extraction(
+        timeline_days=5,
+        evidence=[Evidence(field="timeline_days", quote="Work 5 days a week")],
+    )
+    assert check(rate_only, "Work 5 days a week on support tickets.") == [
+        "timeline_days quote states a rate, not a duration"
+    ]
+
+
+@pytest.mark.parametrize("bad_days", [-1, -5])
+def test_timeline_days_schema_allows_zero_and_rejects_negative(bad_days):
+    # Same-day work ("Deadline today", "within two hours") legitimately uses 0 days.
+    assert make_extraction(timeline_days=0).timeline_days == 0
+    with pytest.raises(ValidationError):
+        make_extraction(timeline_days=bad_days)
+
+
+def test_special_char_tool_boundaries():
+    assert not names_word("need a c++ and c# developer", "c")
+    assert not names_word("c-level reporting in objective-c", "c")
+    assert names_word("strong c/c++ systems engineer", "c")
+    assert names_word("need a c++11 developer", "c++")
+    assert names_word("build a c# backend", "c#")
+    assert names_word("maintain our asp.net api", ".net")
+    assert names_word("build a .net service", ".net")
+    # Real posting separators (+, #, -) around non-"c" tools still match.
+    assert names_word("power bi+python dashboard", "power bi")
+    assert names_word("power bi+python dashboard", "python")
+    assert names_word("redis+mysql caching", "redis")
+    assert names_word("redis+mysql caching", "mysql")
+    assert names_word("#zoho #sql #excel", "sql")
+    assert names_word("aws sagemaker+textract pipeline", "aws sagemaker")
+    assert names_word("r-studio and r-code scripts", "r")
+    assert names_word("python/r data analyst", "r")
+
+    extraction = make_extraction(tools=["c", "c++", "c#", ".net"])
+    assert check(extraction, "Build an ASP.NET service with C++11 and C#.") == [
+        "tool 'c' is not named in the posting"
+    ]

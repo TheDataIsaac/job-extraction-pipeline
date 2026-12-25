@@ -59,6 +59,44 @@ def test_slash_and_iso_dates_in_quotes():
     assert not date_in_quote("2026-11-17", "shipped: 2026-11-18")
 
 
+def test_date_ignores_stray_numbers_and_checks_two_digit_years():
+    # "12" is a job number, not a day of March.
+    assert date_in_quote("2026-03-01", "Job 12 ships on 1 March 2026")
+    assert not date_in_quote("2026-03-12", "Job 12 ships on 1 March 2026")
+    # Two-digit year "26" is checked as the year, never as a day.
+    assert date_in_quote("2026-01-15", "effective 1/15/26")
+    assert not date_in_quote("2026-01-26", "effective 1/15/26")
+    assert not date_in_quote("2027-01-15", "effective 1/15/26")
+    # Month-first dates work structurally too.
+    assert date_in_quote("2026-03-01", "effective March 1, 2026")
+    assert not date_in_quote("2026-03-12", "Job 12 effective March 1, 2026")
+    # Garbled scanned slash dates are flagged for human review.
+    assert not date_in_quote("2025-11-01", "11/0l/2025")
+    assert not date_in_quote("2016-08-22", "O8/22/2O16")
+
+
+@pytest.mark.parametrize(
+    "quote",
+    ["01-Dec-2026", "Dec-01-2026", "2026.12.01", "2026/12/01", "01Dec2026"],
+)
+def test_date_supports_hyphen_dot_slash_and_compact_formats(quote):
+    assert date_in_quote("2026-12-01", quote)
+    assert not date_in_quote("2026-12-02", quote)  # wrong day
+    assert not date_in_quote("2026-11-01", quote)  # wrong month
+    assert not date_in_quote("2025-12-01", quote)  # wrong year
+
+
+def test_date_supports_short_slash_and_fiscal_year_quotes():
+    assert date_in_quote("2026-12-01", "12/1")
+    assert not date_in_quote("2026-12-02", "12/1")
+    assert not date_in_quote("2026-11-01", "12/1")
+    assert date_in_quote("2026-12-01", "12/1/26")
+    assert not date_in_quote("2027-12-01", "12/1/26")
+    assert not date_in_quote("2026-12-26", "12/1/26")
+    assert date_in_quote("2026-12-01", "FY 2026")
+    assert not date_in_quote("2025-12-01", "FY 2026")
+
+
 def test_times_and_relative_days_are_not_read_as_dates():
     assert date_in_quote("2026-11-20", "by 2pm")  # 2pm is not the 2nd
     assert date_in_quote("2026-11-21", "new ETA tomorrow 10am")
@@ -77,6 +115,30 @@ def test_number_must_be_written_in_digits_in_its_quote():
     assert not number_in_quote(2500, "two thousand five hundred")
     record = payroll_record(amount=2500, amount_quote="EUR 4,500")
     assert check_quotes(record, EMAIL) == ["amount is not written in digits in its quote"]
+
+
+def test_signed_numbers_thousands_commas_and_bool_fields():
+    assert number_in_quote(-250, "adjustment of -250")
+    assert number_in_quote(-250, "credit -$250")
+    assert number_in_quote(-1250.5, "EUR -1,250.50")
+    assert number_in_quote(185000, "monthly gross of ₹1,85,000")
+    assert not number_in_quote(250, "adjustment of -250")
+    # Glued currency prefixes and hyphenated codes parse cleanly without leaking partial numbers.
+    assert number_in_quote(4500, "USD4,500")
+    assert not number_in_quote(500, "USD4,500")
+    assert number_in_quote(4500, "EUR4,500")
+    assert number_in_quote(4500, "Rs4,500")
+    assert number_in_quote(185000, "INR1,85,000")
+    assert number_in_quote(4500, "USD-4,500")
+    assert number_in_quote(250, "INV-250")
+    # A comma with only two digits after it is not a thousands separator.
+    assert not number_in_quote(5060, "50,60")
+    assert number_in_quote(50, "50,60")
+    assert number_in_quote(60, "50,60")
+
+    # Booleans subclass int in Python and must not trigger the numeric digit check.
+    record = {**payroll_record(), "approved": True, "approved_quote": "Ana Ferreira"}
+    assert check_quotes(record, EMAIL) == []
 
 
 def test_blank_quote_and_missing_value():

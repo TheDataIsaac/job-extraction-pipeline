@@ -2,7 +2,7 @@
 
 import csv
 
-from report import write_csv
+from report import safe_cell, write_csv
 
 
 def test_text_from_documents_cannot_become_an_excel_formula(tmp_path):
@@ -21,3 +21,14 @@ def test_text_from_documents_cannot_become_an_excel_formula(tmp_path):
     assert saved[2]["employee_name"] == "Ana Ferreira"
     # Real numbers are not text from the sender, so they are written unchanged.
     assert [row["amount"] for row in saved] == ["-250", "4500", "1.5"]
+
+
+def test_safe_cell_blocks_leading_whitespace_and_newline_formula_bypass():
+    assert safe_cell(' =HYPERLINK("http://evil.example","Ana")') == (
+        '\' =HYPERLINK("http://evil.example","Ana")'
+    )
+    assert safe_cell("\n=1+1") == "'\n=1+1"
+    assert safe_cell("   +SUM(A1:A5)") == "'   +SUM(A1:A5)"
+    assert safe_cell("\tplain text") == "'\tplain text"
+    assert safe_cell("  Ana Ferreira") == "  Ana Ferreira"
+    assert safe_cell(-250) == -250

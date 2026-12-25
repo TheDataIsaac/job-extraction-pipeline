@@ -85,6 +85,7 @@ def read_jsonl(path: Path) -> list[dict]:
     retry=retry_if_exception_type(RETRYABLE),
     wait=wait_exponential(min=2, max=30),
     stop=stop_after_attempt(5),
+    reraise=True,
 )
 def extract_one(client: OpenAI, model: str, prompt: str, form, text: str):
     """Send one document to the model. Returns the filled-in form and the tokens used."""
@@ -99,7 +100,8 @@ def extract_one(client: OpenAI, model: str, prompt: str, form, text: str):
     )
     if response.output_parsed is None:
         raise EmptyReply
-    return response.output_parsed, response.usage.total_tokens
+    tokens = response.usage.total_tokens if response.usage is not None else 0
+    return response.output_parsed, tokens
 
 
 def run(sample: str) -> None:

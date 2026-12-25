@@ -21,9 +21,12 @@ def safe_cell(value):
     """Make text from a document safe to open in Excel: '=HYPERLINK(...)' stays plain text.
 
     The text comes from whoever sent the document, so a leading ' stops it running as a
-    formula. Real numbers, such as -250, are left alone.
+    formula (including when preceded by spaces or newlines). Real numbers, such as -250, are left
+    alone.
     """
-    if isinstance(value, str) and value.startswith(FORMULA_START):
+    if isinstance(value, str) and (
+        value.startswith(FORMULA_START) or value.lstrip().startswith(FORMULA_START)
+    ):
         return "'" + value
     return value
 
