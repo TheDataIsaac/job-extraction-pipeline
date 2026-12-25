@@ -5,7 +5,7 @@
 ## How reliable is the extraction?
 
 - 97.1% of postings passed every check in place when this run was done (quotes found in the text, numbers present).
-- `verify.py` has stricter timeline, tool and budget checks now. Re-checking the same saved results with them gives 93.6% (8,047 of 8,595). The problem counts below are from the original checks.
+- `verify.py` has stricter timeline, tool and budget checks now. Re-checking the same saved results with them gives 93.5% (8,039 of 8,595). The problem counts below are from the original checks.
 - This run predates fingerprinting, so its saved records have no fingerprint.
 - Problems found: {'quote for red_flags is not in the posting': 10, 'experience_level has no supporting quote': 162, 'quote for experience_level is not in the posting': 45, 'quote for stated_budget is not in the posting': 9, 'stated_budget has no supporting quote': 9, 'quote for timeline_days is not in the posting': 7, 'timeline_days has no supporting quote': 1, 'red_flags has no supporting quote': 2}.
 - A budget was written in the text for 3.1% of postings. A model that invents values would report far more.

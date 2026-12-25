@@ -13,7 +13,7 @@ The 8,595-posting run was done before fingerprinting was added in November 2026,
 records has a fingerprint. That run could only skip postings by ID.
 
 See [reports/summary.md](reports/summary.md) for what it found (its 97.1% pass rate uses the checks
-from that run, and today's checks give 93.6% on the same results), and
+from that run, and today's checks give 93.5% on the same results), and
 [zenrows-example/evaluation_report.md](zenrows-example/evaluation_report.md) for the 50-posting
 live careers-page evaluation.
 
@@ -48,7 +48,7 @@ raw CSV --prepare--> postings.jsonl --extract--> extractions.jsonl --analyze--> 
    every tool is named in the posting as a whole word. The project type, deliverables and the
    urgent and ongoing flags are judgements, so they are not checked. 97.1% of postings passed
    the checks that existed in the original run, and the failures are listed in the report.
-   Re-checking those saved results with the later checks gives 93.6% (8,047 of 8,595): the
+   Re-checking those saved results with the later checks gives 93.5% (8,039 of 8,595): the
    timeline check flags postings where the model turned "more than 2 weeks" or "4-6 weeks"
    into a number the posting never wrote, and the tool check flags about 300 postings, mostly
    tools the posting only implies or spells differently ("excell", "s/sheet").
@@ -103,7 +103,7 @@ either way.
 ### Cost and runtime
 
 - **40-posting comparison (`gpt-5.6-luna`):** $0.0119 standard ($0.00030 per posting, 12 seconds at 10 concurrent requests) vs $0.0059 via Batch API ($0.00015 per posting, 3.5 minutes) using the same token count.
-- **Full 8,595-posting Kaggle run:** roughly 7.9 million total tokens (920 mean, 881 median tokens per posting) in about 40 minutes, with 97.1% passing the checks `verify.py` had then (93.6% when the saved results are re-checked with the later timeline, tool and budget-quote checks). Per-posting latency and total dollar cost for that earlier run were not logged separately.
+- **Full 8,595-posting Kaggle run:** roughly 7.9 million total tokens (920 mean, 881 median tokens per posting) in about 40 minutes, with 97.1% passing the checks `verify.py` had then (93.5% when the saved results are re-checked with the later timeline, tool and budget-quote checks). Per-posting latency and total dollar cost for that earlier run were not logged separately.
 - **50-posting careers-page evaluation (`zenrows-example`):** accuracy and quote-check results are in `zenrows-example/evaluation_report.md`; per-posting cost and latency were not recorded for that run.
 
 ## Asking questions (RAG)
