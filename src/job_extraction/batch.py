@@ -57,7 +57,9 @@ def submit(postings_file: Path, out_file: Path, limit: int | None) -> None:
     settings = Settings()
     with postings_file.open(encoding="utf-8") as file:
         postings = [json.loads(line) for line in file if line.strip()]
-    if limit:
+    if limit is not None:
+        if limit < 0:
+            raise ValueError("limit must be at least 0")
         postings = postings[:limit]
     fingerprints = {p["id"]: fingerprint(settings.llm_model, p) for p in postings}
     # Check what needs work without mutating out_file until the batch is accepted by OpenAI.

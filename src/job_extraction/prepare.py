@@ -29,10 +29,12 @@ def prepare(raw_csv: Path, out_file: Path) -> tuple[int, int]:
         for row in csv.DictReader(f):
             rows_read += 1
             description = clean_text(row["job_description"])
-            key = description.lower()
-            if key in seen:  # exact duplicate of a posting we already have
-                continue
-            seen.add(key)
+            # Skip deduplication for blank descriptions so distinct empty rows aren't collapsed.
+            if description:
+                key = description.lower()
+                if key in seen:  # exact duplicate of a posting we already have
+                    continue
+                seen.add(key)
             posting = {
                 "id": row["projectId"],
                 "title": clean_text(row["job_title"]),

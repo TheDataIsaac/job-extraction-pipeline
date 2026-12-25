@@ -62,6 +62,7 @@ class Extractor:
         retry=retry_if_exception_type(RETRYABLE),
         wait=wait_exponential(min=2, max=30),
         stop=stop_after_attempt(5),
+        reraise=True,
     )
     async def extract(self, title: str, description: str) -> tuple[JobExtraction, int]:
         """Extract one posting. Returns the data and the number of tokens used."""
@@ -77,7 +78,8 @@ class Extractor:
             )
         if response.output_parsed is None:
             raise EmptyReply
-        return response.output_parsed, response.usage.total_tokens
+        tokens = response.usage.total_tokens if response.usage is not None else 0
+        return response.output_parsed, tokens
 
 
 async def run_batch(postings_file: Path, out_file: Path) -> None:

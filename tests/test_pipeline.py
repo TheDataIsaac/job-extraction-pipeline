@@ -1,17 +1,22 @@
 """Offline tests for api.py, analyze.py, batch.py, extract.py and ask.py."""
 
 import asyncio
+import csv
 import importlib
+import importlib.util
 import json
 import re
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import openai
 import pytest
 from fastapi.testclient import TestClient
+from typer.testing import CliRunner
 
-from job_extraction import analyze, ask, batch, extract
+from job_extraction import analyze, ask, batch, cli, extract, prepare
 from job_extraction.schema import Evidence, ExperienceLevel, JobExtraction, ProjectType
 
 
@@ -482,3 +487,220 @@ def test_asker_validates_k_optional_extractions_and_index_alignment(tmp_path):
             client=client,
             model="test-model",
         )
+
+
+def test_limit_zero_processes_no_postings_and_negative_limit_is_rejected(monkeypatch, tmp_path):
+    postings_file = tmp_path / "postings.jsonl"
+    out_file = tmp_path / "extractions.jsonl"
+    batch_file = tmp_path / "batch.json"
+    requests_file = tmp_path / "batch_requests.jsonl"
+
+    postings = [
+        {"id": f"p{i}", "title": f"Task {i}", "description": f"Do work {i} in Python."}
+        for i in range(5)
+    ]
+    postings_file.write_text("\n".join(json.dumps(p) for p in postings) + "\n", encoding="utf-8")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(batch, "BATCH_FILE", batch_file)
+    monkeypatch.setattr(batch, "REQUESTS_FILE", requests_file)
+
+    called: list[str] = []
+
+    class ExplodingExtractor:
+        def __init__(self, settings):
+            self.model = settings.llm_model
+
+        async def extract(self, title: str, description: str):
+            called.append(title)
+            raise AssertionError("extract() must not be called when limit=0")
+
+    class ExplodingOpenAI:
+        def __init__(self, api_key: str):
+            raise AssertionError("OpenAI must not be called when limit=0")
+
+    monkeypatch.setattr(extract, "Extractor", ExplodingExtractor)
+    monkeypatch.setattr(batch, "OpenAI", ExplodingOpenAI)
+
+    asyncio.run(extract.run_batch(postings_file, out_file, limit=0))
+    assert called == []
+    assert not out_file.exists()
+
+    batch.submit(postings_file, out_file, limit=0)
+    assert not batch_file.exists()
+    assert not requests_file.exists()
+
+    with pytest.raises(ValueError, match="at least 0"):
+        asyncio.run(extract.run_batch(postings_file, out_file, limit=-1))
+    with pytest.raises(ValueError, match="at least 0"):
+        batch.submit(postings_file, out_file, limit=-1)
+
+    monkeypatch.setattr(cli, "POSTINGS", postings_file)
+    monkeypatch.setattr(cli, "EXTRACTIONS", out_file)
+    runner = CliRunner()
+    bad = runner.invoke(cli.app, ["extract", "--limit", "-1"])
+    assert bad.exit_code == 2
+
+    zero = runner.invoke(cli.app, ["extract", "--batch", "--limit", "0"])
+    assert zero.exit_code == 0
+    assert not batch_file.exists()
+
+
+def test_prepare_keeps_blank_descriptions_and_deduplicates_non_empty_matches(tmp_path):
+    raw_csv = tmp_path / "raw.csv"
+    out_file = tmp_path / "postings.jsonl"
+    rows = [
+        {"projectId": "1", "job_title": "Python ETL", "job_description": ""},
+        {"projectId": "2", "job_title": "SQL Dashboard", "job_description": "   "},
+        {"projectId": "3", "job_title": "", "job_description": ""},
+        {"projectId": "4", "job_title": "", "job_description": ""},
+        {"projectId": "5", "job_title": "Excel cleanup", "job_description": "Clean my sheet."},
+        {
+            "projectId": "6",
+            "job_title": "Excel cleanup -- 2",
+            "job_description": "clean  my sheet.",
+        },
+        {"projectId": "7", "job_title": "Power BI report", "job_description": "Build a KPI board."},
+    ]
+    fieldnames = [
+        "projectId",
+        "job_title",
+        "job_description",
+        "client_country",
+        "currency",
+        "rate_type",
+    ]
+    with raw_csv.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(
+                {**row, "client_country": "US", "currency": "USD", "rate_type": "fixed"}
+            )
+
+    rows_read, kept = prepare.prepare(raw_csv, out_file)
+    saved = [json.loads(line) for line in out_file.read_text(encoding="utf-8").splitlines()]
+    assert (rows_read, kept) == (7, 6)
+    assert [row["id"] for row in saved] == ["1", "2", "3", "4", "5", "7"]
+
+
+ZENROWS_DIR = Path(__file__).resolve().parents[1] / "zenrows-example"
+
+
+def _load_zenrows_module(monkeypatch, name: str, fake_requests=None):
+    monkeypatch.syspath_prepend(str(ZENROWS_DIR))
+    for stale in ("fetch_pages", "find_postings", "try_crawl", "schema", "verify", "extract"):
+        monkeypatch.delitem(sys.modules, stale, raising=False)
+    if fake_requests is not None:
+        monkeypatch.setitem(sys.modules, "requests", fake_requests)
+    spec = importlib.util.spec_from_file_location(name, ZENROWS_DIR / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_zenrows_fetch_pages_posting_id_handles_country_tlds_and_queries(monkeypatch):
+    fake_requests = SimpleNamespace(RequestException=Exception)
+    fetch_pages = _load_zenrows_module(monkeypatch, "fetch_pages", fake_requests=fake_requests)
+
+    # Multi-part country TLDs and fragments without queries.
+    assert fetch_pages.posting_id("https://careers.monzo.co.uk/jobs/123#apply") == "monzo-123"
+    assert fetch_pages.posting_id("https://jobs.canva.com.au/roles/ml-eng/") == "canva-ml-eng"
+    assert fetch_pages.posting_id("https://acme.co.uk/") == "acme"
+
+    # Query strings produce distinct, deterministic, query-character-free IDs.
+    jid_1 = fetch_pages.posting_id("https://careers.monzo.co.uk/jobs?gh_jid=1")
+    jid_2 = fetch_pages.posting_id("https://careers.monzo.co.uk/jobs?gh_jid=2")
+    assert jid_1 != jid_2
+    assert jid_1.startswith("monzo-jobs-")
+    assert jid_2.startswith("monzo-jobs-")
+    assert "?" not in jid_1 and "=" not in jid_1 and "&" not in jid_1
+
+    # Reordered query params and fragments normalize to the same deterministic ID.
+    ordered = fetch_pages.posting_id("https://careers.monzo.co.uk/jobs/123?a=1&b=2#top")
+    reordered = fetch_pages.posting_id("https://careers.monzo.co.uk/jobs/123?b=2&a=1#bottom")
+    assert ordered == reordered
+    assert ordered != "monzo-123"
+
+    # Existing evaluation URLs must keep the exact IDs stored in labels.csv.
+    with (ZENROWS_DIR / "labels.csv").open(encoding="utf-8", newline="") as f:
+        for row in csv.DictReader(f):
+            assert fetch_pages.posting_id(row["url"]) == row["id"]
+
+
+def test_zenrows_try_crawl_checks_http_status_and_bounds_polling(monkeypatch):
+    class FakeHTTPError(RuntimeError):
+        pass
+
+    class FakeResponse:
+        def __init__(self, payload: dict, status_code: int = 200):
+            self._payload = payload
+            self.status_code = status_code
+
+        def raise_for_status(self) -> None:
+            if self.status_code >= 400:
+                raise FakeHTTPError(f"HTTP {self.status_code}")
+
+        def json(self) -> dict:
+            return self._payload
+
+    fake_requests = SimpleNamespace(RequestException=Exception, post=None, get=None)
+    try_crawl = _load_zenrows_module(monkeypatch, "try_crawl", fake_requests=fake_requests)
+    monkeypatch.setenv("ZENROWS_API_KEY", "zr-test")
+    monkeypatch.setattr(try_crawl.time, "sleep", lambda _: None)
+
+    # 1) HTTP error on start raises instead of KeyError('status').
+    fake_requests.post = lambda *a, **kw: FakeResponse({"error": "quota exceeded"}, status_code=402)
+    with pytest.raises(FakeHTTPError, match="HTTP 402"):
+        try_crawl.main()
+
+    # 2) Crawl stuck in "running" terminates after MAX_POLLS with TimeoutError.
+    polls = 0
+
+    def fake_get(*a, **kw):
+        nonlocal polls
+        polls += 1
+        return FakeResponse({"crawl_id": "c-1", "status": "running"})
+
+    fake_requests.post = lambda *a, **kw: FakeResponse({"crawl_id": "c-1", "status": "running"})
+    fake_requests.get = fake_get
+    monkeypatch.setattr(try_crawl, "MAX_POLLS", 3)
+    with pytest.raises(TimeoutError, match="did not finish after 3 polls"):
+        try_crawl.main()
+    assert polls == 3
+
+
+def test_zenrows_extract_handles_none_usage_and_reraises_retry_errors(monkeypatch):
+    z_extract = _load_zenrows_module(monkeypatch, "extract")
+    z_schema = sys.modules["schema"]
+
+    extractor = z_extract.Extractor(z_extract.Settings(openai_api_key="sk-test"))
+    expected = z_schema.JobExtraction(
+        seniority=z_schema.Seniority.NOT_STATED,
+        tools=[],
+        remote_scope=z_schema.RemoteScope.ANYWHERE,
+        eligible_locations=[],
+        required_timezone=None,
+        stated_pay=None,
+        evidence=[],
+    )
+
+    async def fake_parse_none_usage(**kwargs):
+        return SimpleNamespace(output_parsed=expected, usage=None)
+
+    extractor.client.responses.parse = fake_parse_none_usage
+    data, tokens = asyncio.run(extractor.extract("Role", "Work from anywhere."))
+    assert data == expected
+    assert tokens == 0
+
+    # Retries must reraise the underlying OpenAI error rather than tenacity.RetryError.
+    assert z_extract.Extractor.extract.retry.reraise is True
+    monkeypatch.setattr(z_extract.Extractor.extract.retry, "sleep", lambda _: asyncio.sleep(0))
+
+    async def always_timeout(**kwargs):
+        raise openai.APITimeoutError(request=SimpleNamespace())
+
+    extractor.client.responses.parse = always_timeout
+    with pytest.raises(openai.APITimeoutError):
+        asyncio.run(extractor.extract("Role", "Work from anywhere."))

@@ -23,7 +23,7 @@ def prepare() -> None:
 
 @app.command()
 def extract(
-    limit: int = typer.Option(None, help="Only process the first N postings."),
+    limit: int | None = typer.Option(None, min=0, help="Only process the first N postings."),
     batch: bool = typer.Option(False, help="Use the Batch API: half price, results within 24h."),
 ) -> None:
     """Extract structured data with the model. Safe to stop and run again."""

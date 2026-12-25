@@ -4,10 +4,12 @@ Run it as `python fetch_pages.py`, or give other files: `python fetch_pages.py e
 outputs/eval_postings.jsonl`.
 """
 
+import hashlib
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 import requests
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -63,12 +65,29 @@ def clean(markdown: str) -> tuple[str, str]:
     return lines[start].lstrip("# ").strip(), text
 
 
+# Common two-part country TLDs (e.g. .co.uk, .com.au) where the company name is one label earlier.
+SECOND_LEVEL_TLDS = frozenset({"co", "com", "org", "net", "gov", "edu", "ac"})
+
+
 def posting_id(url: str) -> str:
     """'https://canonical.com/careers/5143074' becomes 'canonical-5143074'."""
-    host = url.split("//")[1].split("/")[0]  # e.g. "careers.airbnb.com"
-    company = host.split(".")[-2]  # the name just before .com, .eu or .jobs
-    slug = url.rstrip("/").rsplit("/", 1)[-1].strip("-")
-    return f"{company}-{slug}"
+    parsed = urlparse(url)
+    parts = (parsed.hostname or "").split(".")
+    if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in SECOND_LEVEL_TLDS:
+        company = parts[-3]
+    elif len(parts) >= 2:
+        company = parts[-2]
+    else:
+        company = parts[0]
+    slug = parsed.path.rstrip("/").rsplit("/", 1)[-1].strip("-")
+    base = f"{company}-{slug}" if slug else company
+    if parsed.query:
+        # Keep query-distinct postings (e.g. ?gh_jid=1 vs ?gh_jid=2) separate without leaking
+        # raw query characters into the ID.
+        normalized = urlencode(sorted(parse_qsl(parsed.query, keep_blank_values=True)))
+        query_hash = hashlib.sha256(normalized.encode("utf-8")).hexdigest()[:8]
+        return f"{base}-{query_hash}"
+    return base
 
 
 def main(urls_file: Path, postings_file: Path) -> None:

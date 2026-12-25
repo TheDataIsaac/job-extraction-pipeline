@@ -155,13 +155,17 @@ async def run_batch(postings_file: Path, out_file: Path, limit: int | None) -> N
     extractor = Extractor(Settings())
     with postings_file.open(encoding="utf-8") as file:
         postings = [json.loads(line) for line in file if line.strip()]
-    if limit:
+    if limit is not None:
+        if limit < 0:
+            raise ValueError("limit must be at least 0")
         postings = postings[:limit]
 
     fingerprints = {p["id"]: fingerprint(extractor.model, p) for p in postings}
     done = drop_stale(out_file, fingerprints)
     todo = [p for p in postings if p["id"] not in done]
     print(f"{len(done)} already done, {len(todo)} to go")
+    if not todo:
+        return
 
     async def work(posting: dict, out) -> None:
         try:
